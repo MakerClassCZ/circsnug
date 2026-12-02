@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "circsnug"
+version = "0.1.0"
+description = "Where the bytes of a CircuitPython build go, why they are linked in, and what could shrink"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = ["pyelftools>=0.29"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Embedded Systems",
+]
+
+[project.scripts]
+csnug = "circsnug.cli:entry"
+circsnug = "circsnug.cli:entry"
+
+[tool.setuptools]
+packages = ["circsnug", "circsnug.data"]
+
+[tool.setuptools.package-data]
+"circsnug" = ["build.sh", "printvars.mk", "sets.json"]
+"circsnug.data" = ["*.jsonl"]

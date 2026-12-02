@@ -1,0 +1,5 @@
+{
+ "samd21": ["feather_m0_express:pt_BR", "feather_m0_express:fr", "feather_m0_express:de_DE", "gemma_m0:pt_BR", "qtpy_m0:pt_BR", "trinket_m0:pt_BR"],
+ "arm": ["feather_m0_express:pt_BR", "feather_m0_express:fr", "gemma_m0:pt_BR", "qtpy_m0:pt_BR", "metro_m4_express:en_US", "feather_nrf52840_express:en_US"],
+ "esp": ["adafruit_feather_esp32s3_nopsram:en_US", "adafruit_qtpy_esp32c3:en_US", "adafruit_feather_esp32s2:en_US"]
+}
