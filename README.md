@@ -17,7 +17,10 @@ suggests can be measured by an actual build.
 
 You need a CircuitPython checkout that builds (submodules fetched, the ARM
 toolchain for ARM ports; ESP-IDF is taken from `ports/espressif/esp-idf`),
-Linux, macOS or WSL, and Python 3.9 or newer.
+Linux, macOS or WSL, and Python 3.9 or newer. The builds run the `python3` on
+PATH, so CircuitPython's `requirements-dev.txt` must be installed there (or in
+a venv that is active when you run `csnug`). ESP32 builds use the ESP-IDF
+Python environment instead.
 
 With [uv](https://docs.astral.sh/uv/):
 
