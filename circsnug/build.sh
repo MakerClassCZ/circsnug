@@ -21,6 +21,8 @@ if [ "$PORT" = espressif ] && [ -z "${IDF_PATH:-}" ]; then
 fi
 BD=build-sg-$BOARD-$LANG_-$$
 LOG=/tmp/sg-build-$$.log
+# Remove the build directories however the script ends; the log is kept on failure.
+trap 'rm -rf "$W/ports/$PORT/$BD" ${PD:+"$W/ports/$PORT/$PD"}' EXIT
 CFLAGS_MOD="${CFLAGS_MOD:-} -g -fdebug-prefix-map=$W=. -Wl,--emit-relocs" \
   make -C "$W/ports/$PORT" BOARD="$BOARD" TRANSLATION="$LANG_" BUILD="$BD" "$@" -j16 > "$LOG" 2>&1
 rc=$?
