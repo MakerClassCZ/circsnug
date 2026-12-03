@@ -143,7 +143,7 @@ terminal: it is the place to start when you are not sure which one to use.
 |---|---|
 | `csnug insights SPEC` | Ranked leads from all analyses, scaled by how each method did before. Start here. |
 | `csnug lead SPEC ID` | Everything needed to judge one lead: members, source at the build's commit, bytes per line, callers, past results. |
-| `csnug dupes SPEC` | Identical, near-identical and similar functions, and repeated data. |
+| `csnug dupes SPEC` | Identical, near-identical and similar functions, and repeated data. Same code that points at different targets is listed as `constants`, with no saving. |
 | `csnug inlines SPEC [--name F]` | Functions inlined in many places, with an estimate of what an out-of-line copy would save. |
 | `csnug refcost SPEC` | ARM: literal-pool address words per group of targets (cost of pointers). |
 | `csnug flags SPEC [--only A,B]` | The real price of each enabled `CIRCUITPY_*` flag: builds the board without it (one build per flag, resumable). |

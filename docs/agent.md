@@ -87,7 +87,9 @@ of a module object is only a lower bound.
   can even grow (mp_get_buffer_raise: +4 B).
 - **dupes potential**: an upper bound. Merging needs a parameter and costs a few
   bytes per call site. The `similar` kind (different sizes, same file) found the
-  usb_cdc read/write loops: 184 predicted, 192 saved.
+  usb_cdc read/write loops: 184 predicted, 192 saved. Copies with the same code that
+  point at different targets (kind `constants`) get 0: each caller would have to pass
+  the target in (mp_raise_* wrappers as macros: 64 predicted, +776 B measured).
 - **refcost**: bytes of 4-byte addresses in literal pools per target group. A large
   group of many small targets hints at a cheaper reference scheme. translation#
   showed 1608 B; switching to indices saved 836 B, because an index still costs a

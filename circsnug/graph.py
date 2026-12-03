@@ -14,7 +14,9 @@ Commands:
   files DB [--by file|dir] [--lines]
   inlines DB [--name F]     functions inlined in several places (estimates!)
   dupes DB                  functions equal after masking addresses, near-equal ones, similar
-                            ones of different size in the same file, repeated strings
+                            ones of different size in the same file, repeated strings;
+                            equal code that points at different targets is listed as
+                            "constants" with no saving
   refcost DB [--by name|file]  literal-pool words per group of targets (cost of pointers)
   diff OLD.db NEW.db [--by symbol|file|dir] [--mem flash|ram] [--threshold 4]
   report OLD.db NEW.db      markdown for a change: flash and RAM, files, symbols, why new ones
@@ -385,7 +387,7 @@ def build(args):
         f"  graph: {len(relocs)} relocations -> {len(edges)} edges; skipped {reloc_skipped}; "
         f"roots {len(roots)} ({nflash_roots} in flash), of them unreached cycles {unreached}"
     )
-    print(f"  inlined instances: {len(inline_rows)} ({sum(r[3] for r in inline_rows)} B exclusive); duplicate groups: {len({r[0] for r in dupe_rows})}")
+    print(f"  inlined instances: {len(inline_rows)} ({sum(r[3] for r in inline_rows)} B exclusive); duplicate groups: {len({r[0] for r in dupe_rows if r[1] != 'constants'})}")
     return 0 if ok else 1
 
 
@@ -763,10 +765,30 @@ def _scan_xtensa(d, base, data_ranges):
 
 def find_dupes(syms, img, relocs):
     """Groups of functions whose bytes match once relocated words (call targets,
-    addresses) are masked, near-matches of the same size, and repeated strings."""
+    addresses) are masked, near-matches of the same size, and repeated strings.
+    Masked matches that point at different targets cannot be merged; they are
+    grouped as "constants" and carry no saving."""
     masked_places = set()
-    for place, _, _, width in relocs:
+    reloc_target = {}
+    for place, target, kind, width in relocs:
         masked_places.update(range(place, place + width))
+        reloc_target[place] = (target, kind)
+
+    def targets(s):
+        # What each masked place points at. A target inside the function itself
+        # is kept relative to its start. An Xtensa L32R points at the function's
+        # own literal word, so compare what that word holds instead.
+        start, end = s["addr"], s["addr"] + s["size"]
+        out = []
+        for p in range(start, end):
+            if p not in reloc_target:
+                continue
+            t, kind = reloc_target[p]
+            if kind == "lit":
+                word = read_at(img, t, 4)
+                t = reloc_target[t][0] if t in reloc_target else ("word", t if word is None else word)
+            out.append((p - start, ("in", t - start) if isinstance(t, int) and start <= t < end else t))
+        return tuple(out)
 
     def body(s):
         for base, data in img.values():
@@ -794,11 +816,24 @@ def find_dupes(syms, img, relocs):
                 by_hash[b"str:" + b].append(i)
     exact = set()
     for b, ids in by_hash.items():
-        if len(ids) > 1:
+        if len(ids) < 2:
+            continue
+        if b.startswith(b"str:"):
             grp += 1
-            kind = "string" if b.startswith(b"str:") else "masked-identical"
-            rows.extend((grp, kind, i, 0) for i in ids)
+            rows.extend((grp, "string", i, 0) for i in ids)
             exact.update(ids)
+            continue
+        same = collections.defaultdict(list)
+        for i in ids:
+            same[targets(syms[i])].append(i)
+        for members in same.values():
+            if len(members) > 1:
+                grp += 1
+                rows.extend((grp, "masked-identical", i, 0) for i in members)
+        if len(same) > 1:
+            grp += 1
+            rows.extend((grp, "constants", i, 0) for i in ids)
+        exact.update(ids)
     # Near-duplicates: same size, at most 10 % of bytes differ after masking.
     for size, items in by_size.items():
         if size < 24 or len(items) > 300:
@@ -1647,6 +1682,8 @@ def insights(args):
                       "next": f"csnug lead SPEC {lid}", "query": cmd, "ids": list(ids)})
 
     for d in _collect(dupes, db, min_size=12, n=60):
+        if d["kind"] == "constants":
+            continue
         names = ", ".join(m["name"] for m in d["members"][:3]) + (f" +{d['count'] - 3}" if d["count"] > 3 else "")
         kind = {"string": "repeated data", "masked-identical": "identical functions", "near": "near-identical functions",
                 "similar": "similar functions"}.get(d["kind"], d["kind"])
@@ -1782,7 +1819,12 @@ def dupes(args):
         if max(sizes) < args.min_size:
             continue
         # 'similar' pairs: shared bytes is the upper bound of what one copy could save.
-        saving = members[0][1] if kind == "similar" else sum(sizes) - max(sizes)
+        if kind == "similar":
+            saving = members[0][1]
+        elif kind == "constants":
+            saving = 0  # same code, but each copy points somewhere else
+        else:
+            saving = sum(sizes) - max(sizes)
         if kind == "similar":
             members = [(i, 0) for i, _ in members]
         out.append({"group": g, "kind": kind, "size": max(sizes), "count": len(members), "potential": saving,
