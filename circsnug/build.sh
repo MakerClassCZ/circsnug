@@ -25,7 +25,7 @@ CFLAGS_MOD="${CFLAGS_MOD:-} -g -fdebug-prefix-map=$W=. -Wl,--emit-relocs" \
   make -C "$W/ports/$PORT" BOARD="$BOARD" TRANSLATION="$LANG_" BUILD="$BD" "$@" -j16 > "$LOG" 2>&1
 rc=$?
 grep -h 'bytes used, .* flash' "$LOG" | head -1
-if [ $rc != 0 ]; then echo "build failed, see $LOG"; { grep -m3 'undefined reference' "$LOG"; grep -m3 -E 'error:|Error [0-9]' "$LOG"; }; tail -3 "$LOG"; exit $rc; fi
+if [ $rc != 0 ]; then echo "build failed, see $LOG"; { grep -m3 'undefined reference' "$LOG"; grep -m5 -E 'error:|Error:|Error [0-9]' "$LOG"; }; tail -3 "$LOG"; exit $rc; fi
 cp "$W/ports/$PORT/$BD/firmware.elf" "$OUT"
 cp "$W/ports/$PORT/$BD/firmware.elf.map" "$OUT.map" 2>/dev/null
 # qstrs and messages per source file (makeqstrdefs split output)
