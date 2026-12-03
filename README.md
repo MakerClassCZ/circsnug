@@ -113,6 +113,7 @@ terminal: it is the place to start when you are not sure which one to use.
 | `csnug db SPEC [--rebuild]` | Builds the board if needed and prints the database path. |
 | `csnug ls` | Lists the cached builds. |
 | `csnug viz SPEC [--diff OLD] [-o FILE]` | Writes the interactive HTML map; with `--diff`, colored by what changed against OLD. |
+| `csnug profile SPEC [-o FILE]` | What of the firmware changes how much RAM Python code takes on the board: built-in names and modules, structure sizes, where `.mpy` code lives (JSON). |
 
 **Where the bytes are**
 

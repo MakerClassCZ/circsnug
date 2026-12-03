@@ -40,6 +40,9 @@ Commands:
                                   price list: build with each enabled
                                   CIRCUITPY_* flag off (cached, resumable)
   csnug viz SPEC [--diff OLD] [-o F] interactive HTML view of the firmware
+  csnug profile SPEC [-o F]          what of the firmware changes the RAM Python
+                                  code takes: built-in names and modules,
+                                  structure sizes, where .mpy code lives
   csnug test                         regression checks on the fixture ELFs
   csnug QUERY SPEC [args]            any query: top, card, refs, why,
                                   dominated, files, inlines, dupes, refcost,
@@ -532,6 +535,9 @@ def main(argv):
     elif cmd == "test":
         from circsnug import selftest as sg_test
         sys.exit(sg_test.run())
+    elif cmd == "profile":
+        from circsnug import profile as sg_profile
+        sg_profile.command(rest, ensure_db)
     elif cmd == "viz":
         from circsnug import viz as sg_viz
         sg_viz.main(rest, ensure_db)

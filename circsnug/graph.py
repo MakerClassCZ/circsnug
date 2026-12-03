@@ -2603,6 +2603,7 @@ What did a change do?
   csnug common                   leads shared by several cached builds
 Seeing it
   csnug viz SPEC [--diff OLD]       interactive HTML: treemap, symbol details, diff
+  csnug profile SPEC [-o F]         built-in names, modules, structure sizes (JSON)
 
 Trust: sizes and diffs are exact; retained is exact for the graph but code
 behind #if elsewhere is not in it; inline estimates are rough (log shows the
