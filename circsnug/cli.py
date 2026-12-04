@@ -93,7 +93,7 @@ SKIP_DIRS = {"old-dirty", "legacy", "fixtures"}  # not builds of the cache layou
 CACHE = os.path.expanduser(setting("cache", "~/.cache/circsnug"))
 WORKTREE = _worktree()
 ONE_DB = {"top", "card", "refs", "why", "dominated", "files", "inlines", "dupes", "refcost", "ram", "iram", "strings", "smells", "insights",
-          "raises", "context", "locks", "addr"}
+          "raises", "context", "locks", "addr", "protos", "noraise"}
 TWO_DB = {"diff", "report", "measure"}
 OTHER = {"mark", "ledger", "log", "build", "qstrdump"}  # passed to graph.py as they are
 COMMANDS = ONE_DB | TWO_DB | OTHER | {"db", "ls", "pr", "lead", "matrix", "common", "try", "flags", "guide", "test", "profile", "viz", "skill"}

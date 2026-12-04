@@ -272,7 +272,70 @@ def addr(args):
         print("A backtrace address is where the call returns to: the call is on the line before it.")
 
 
+def protos(args):
+    """Constant tables of function pointers (protocols) and the function in each field."""
+    try:
+        from circsnug import proto
+    except ImportError:
+        import proto
+    db = graph.open_db(args.db)
+    rows = [r for r in proto.slots(db) if not args.type or args.type in json.loads(r[1])]
+    tables = collections.OrderedDict()
+    for t, _, tbl, addr, field, impl, _ in rows:
+        tables.setdefault((t, tbl, addr), []).append((field, impl))
+    if args.json:
+        print(json.dumps([{"type": t, "table": tbl, "slots": dict(s)} for (t, tbl, _), s in tables.items()],
+                         separators=(",", ":")))
+        return
+    if not tables:
+        print(f"no table of {args.type} in this build" if args.type else "no tables of function pointers")
+        return
+    for (t, tbl, addr), s in list(tables.items())[: args.n]:
+        print(f"{t}  {tbl}  0x{addr:08x}")
+        for field, impl in s:
+            print(f"    {field:24s} {impl or '-'}")
+    graph.more(min(args.n, len(tables)), len(tables), "  ")
+
+
+def noraise(args):
+    """Check that no function put in a protocol field may raise. Exit status 1 if one may."""
+    try:
+        from circsnug import proto
+    except ImportError:
+        import proto
+    try:
+        rows = proto.check(graph.open_db(args.db), args.field)
+    except ValueError as e:
+        sys.exit(f"csnug noraise: {e}")
+    if args.json:
+        print(json.dumps(rows, separators=(",", ":")))
+    else:
+        counts = collections.Counter(r["status"] for r in rows)
+        print(f"{args.field}: {len(rows)} tables: " + ", ".join(f"{k} {v}" for k, v in counts.most_common()))
+        order = {"may raise": 0, "unknown": 1, "not in the graph": 2, "never": 3, "not implemented": 4}
+        for r in sorted(rows, key=lambda r: (order.get(r["status"], 9), r["table"])):
+            what = f"{r['impl']}  in {r['table']}" if r["impl"] else r["table"]
+            print(f"  {r['status']:15s} {what}" + (f"  [{r['where']}]" if r["where"] else ""))
+            if r["via"]:
+                print("      via " + " > ".join(r["via"][:6]) + (" ..." if len(r["via"]) > 6 else ""))
+        if counts["unknown"]:
+            print("unknown: reaches a call through a pointer; not proven either way.")
+    if any(r["status"] == "may raise" for r in rows):
+        sys.exit(1)
+
+
 def add_parsers(sub):
+    p = sub.add_parser("protos", help="tables of function pointers (protocols) and the function in each field")
+    p.add_argument("db")
+    p.add_argument("--type", help="only tables of this struct (typedef or tag), e.g. lvgl_protocol_t")
+    p.add_argument("-n", type=int, default=40)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=protos)
+    p = sub.add_parser("noraise", help="check that no function in a protocol field may raise (exit 1 if one may)")
+    p.add_argument("db")
+    p.add_argument("--field", required=True, help="TYPE.FIELD, e.g. lvgl_protocol_t.detach")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=noraise)
     p = sub.add_parser("raises", help="which functions may raise a Python exception, and how")
     p.add_argument("db")
     p.add_argument("--file", help="functions whose file or name contains this")
