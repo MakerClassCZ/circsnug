@@ -975,16 +975,15 @@ def _xtensa_target(img, place):
     return None
 
 
-_SYMVALS = {}
-
-
 def _symbol_values(f, index):
     """st_value of every symbol in a 32-bit little-endian symbol table, read
-    in one pass (pyelftools parses symbols one by one, far too slowly here)."""
-    if index not in _SYMVALS:
+    in one pass (pyelftools parses symbols one by one, far too slowly here).
+    Kept on the open ELF: diff builds two databases in one process."""
+    cache = f.__dict__.setdefault("_csnug_symvals", {})
+    if index not in cache:
         data = f.get_section(index).data()
-        _SYMVALS[index] = [v for _, v, _, _, _, _ in struct.iter_unpack("<IIIBBH", data)]
-    return _SYMVALS[index]
+        cache[index] = [v for _, v, _, _, _, _ in struct.iter_unpack("<IIIBBH", data)]
+    return cache[index]
 
 
 def read_rela(f, sec, out, skipped, img):
