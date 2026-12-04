@@ -122,6 +122,40 @@ def find_port(board):
              + ".\n    A build is BOARD[:LANG][@REF] or a .db file, and it comes first: csnug why feather_m0_express:pt_BR NAME")
 
 
+def board_submodules(port, board):
+    """The submodules a board's build needs, as CircuitPython's CI fetches them
+    (tools/ci_fetch_deps.py): the port's own, its PORT_DEPS, tools/ and the
+    board's frozen libraries. None when that list can't be read."""
+    import ast
+    try:
+        tree = ast.parse(open(os.path.join(WORKTREE, "tools", "ci_fetch_deps.py")).read())
+        deps = next(ast.literal_eval(n.value) for n in ast.walk(tree)
+                    if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "PORT_DEPS" for t in n.targets))
+    except (OSError, StopIteration, ValueError, SyntaxError):
+        return None
+    wanted = [f"ports/{port}", "tools"] + list(deps.get(port, []))
+    mk = os.path.join(WORKTREE, "ports", port, "boards", board, "mpconfigboard.mk")
+    if os.path.exists(mk):
+        for m in re.finditer(r"\$\(TOP\)/(frozen/[^/\s]+)", open(mk).read()):
+            wanted += [m.group(1), "lib/micropython-lib"]
+    paths = [line.split()[1] for line in git("submodule", "status", check=False).splitlines() if line.split()[1:]]
+    wanted = [w.rstrip("/") for w in wanted]
+    return [s for s in paths if any(s == w or s.startswith(w + "/") for w in wanted)]
+
+
+def sync_submodules(paths):
+    """Submodules at the commit the worktree records: only the board's (all when
+    paths is None), fetching a missing commit shallowly. Says which have to be
+    cloned first, since a fresh clone (esp-idf) is large."""
+    if paths is not None and not paths:
+        return
+    status = git("submodule", "status", *(["--"] + paths if paths else []), check=False).splitlines()
+    fresh = [line.split()[1] for line in status if line.startswith("-")]
+    if fresh:
+        print(f"csnug: fetching submodules not in this worktree yet: {', '.join(fresh)}", file=sys.stderr)
+    git("submodule", "update", "-q", "--init", "--depth", "1", *(["--"] + paths if paths else []))
+
+
 def parse_spec(spec):
     """(board, lang, ref, make variables) of BOARD[:LANG][@REF][+VAR=VALUE...]."""
     spec, *variables = spec.split("+")
@@ -191,7 +225,8 @@ def ensure_db(spec, rebuild=False):
     moved = ref is not None and sha != start
     if moved:
         git("checkout", "-q", "--detach", sha)
-        git("submodule", "update", "-q")
+        needed = board_submodules(port, board)
+        sync_submodules(needed)
     try:
         t = time.time()
         print(f"csnug: building {board} {lang} at {key} ({port}) ...", file=sys.stderr)
@@ -203,7 +238,7 @@ def ensure_db(spec, rebuild=False):
     finally:
         if moved:
             git("checkout", "-q", branch) if branch else git("checkout", "-q", "--detach", start)
-            git("submodule", "update", "-q")
+            sync_submodules(needed)
     from circsnug import graph as sizegraph
     m = re.search(r"(\d+) bytes free in flash", r.stdout)
     free = [f"flash_free={m.group(1)}"] if m else []
