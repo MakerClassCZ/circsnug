@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "circsnug"
-version = "0.1.0"
+version = "0.2.0"
 description = "Where the bytes of a CircuitPython build go, why they are linked in, and what could shrink"
 readme = "README.md"
 license = "MIT"
