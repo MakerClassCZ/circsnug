@@ -32,6 +32,7 @@ import argparse
 import bisect
 import hashlib
 import collections
+import difflib
 import json
 import os
 import re
@@ -925,6 +926,10 @@ def _thumb_target(t, img, place):
         return None
     if t in (10, 30):  # R_ARM_THM_CALL (BL, BLX), R_ARM_THM_JUMP24 (B.W)
         lo = read_at(img, place + 2, 2)
+        # A call of an undefined weak function is linked as NOPs; decoded as a BL
+        # they would point at some unrelated function.
+        if lo is None or hi & 0xF800 != 0xF000 or lo & 0xC000 != 0xC000 and lo & 0xD000 != 0x9000:
+            return None
         s = (hi >> 10) & 1
         j1, j2 = (lo >> 13) & 1, (lo >> 11) & 1
         off = (s << 24) | ((1 - (j1 ^ s)) << 23) | ((1 - (j2 ^ s)) << 22) | ((hi & 0x3FF) << 12) | ((lo & 0x7FF) << 1)
@@ -1040,6 +1045,8 @@ def read_relocations(f, img):
             b = _thumb_target(t, img, place)
             if b is not None:
                 out.append((place, b[0], "call", b[1]))
+            elif t in (10, 30):
+                skipped["weak-nop"] += 1
             elif t not in (0, 42):  # 42: R_ARM_PREL31, exception index entries
                 skipped[t] += 1
     # ARM long-branch veneers (calls between flash and RAM code, as on RP2040
@@ -1377,21 +1384,31 @@ def clean_path(p):
 
 
 def open_db(path):
+    if not os.path.exists(path):
+        sys.exit(f"no database {path}. csnug db SPEC builds one and prints its path; csnug ls lists cached builds.")
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     return db
 
 
-def emit(args, rows, fmt):
+def emit(args, rows, fmt, total=None):
     if args.json:
         print(json.dumps(rows, separators=(",", ":")))
     else:
         for r in rows:
             print(fmt(r))
+        more(len(rows), total)
+
+
+def more(shown, total, indent=""):
+    """Says that a listing was cut and how to see the rest (text output only)."""
+    if total is not None and total > shown:
+        print(f"{indent}[{shown} of {total} shown; -n {total} shows all]")
 
 
 def find(db, name):
-    """Symbol ids for a name: exact name, normalized name, then substring."""
+    """Symbol ids for a name: exact name, normalized name, then substring.
+    Exits with status 1 when nothing matches, naming the closest symbols."""
     rows = db.execute("SELECT id FROM symbols WHERE name = ? OR norm = ? ORDER BY size DESC", (name, norm(name))).fetchall()
     if not rows:
         rows = db.execute("SELECT id, name FROM symbols WHERE name LIKE ? ORDER BY size DESC LIMIT 12", (f"%{name}%",)).fetchall()
@@ -1399,7 +1416,11 @@ def find(db, name):
             names = ", ".join(r[1] for r in rows[:8]) + (" ..." if len(rows) > 8 else "")
             print(f"[{name!r} is not a symbol; {len(rows)} contain it, using the largest: {names}]", file=sys.stderr)
         elif not rows:
-            print(f"[no symbol matches {name!r}]", file=sys.stderr)
+            names = [r[0] for r in db.execute("SELECT DISTINCT name FROM symbols WHERE kind != 'anon'")]
+            close = difflib.get_close_matches(name, names, n=5, cutoff=0.6)
+            sys.exit(f"no symbol named {name!r} in this build"
+                     + (f"; close: {', '.join(close)}" if close else "")
+                     + ". A static function may be inlined into its callers; `top --file FILE` lists a file's symbols.")
     return [r[0] for r in rows]
 
 
@@ -1433,9 +1454,11 @@ def refs(args):
         print(f"  referenced by {len(o['referenced_by'])}:")
         for c in o["referenced_by"][: args.n]:
             print(f"    {c['kind']:4s} x{c['n']:<3d} {c['size']:6d}  {c['name']}")
+        more(min(args.n, len(o["referenced_by"])), len(o["referenced_by"]), "    ")
         print(f"  references {len(o['references'])}:")
         for c in o["references"][: args.n]:
             print(f"    {c['kind']:4s} x{c['n']:<3d} {c['size']:6d}  {c['name']}")
+        more(min(args.n, len(o["references"])), len(o["references"]), "    ")
 
 
 def root_path(db, i):
@@ -1509,6 +1532,7 @@ def dominated(args):
         print(f"{o['name']}: retained {o['retained']} B in {o['count']} symbols")
         for r in o["members"][: args.n]:
             print(f"  {r['size']:6d}  {r['name']}  [{r['file'] or '?'}]")
+        more(min(args.n, o["count"]), o["count"], "  ")
 
 
 DATA = os.path.expanduser(os.environ.get("CSNUG_DATA", "~/.local/share/circsnug"))
@@ -1855,6 +1879,7 @@ def top(args):
     if args.file:
         q += " AND s.file LIKE ?"
         p.append(f"%{args.file}%")
+    total = db.execute(f"SELECT COUNT(*) FROM ({q})", p).fetchone()[0]
     q += " ORDER BY size DESC LIMIT ?"
     p.append(args.n)
     rows = [dict(r) for r in db.execute(q, p)]
@@ -1862,7 +1887,7 @@ def top(args):
         if r["kind"] == "anon":
             r["name"] = label(db, r["id"])
         del r["id"]
-    emit(args, rows, lambda r: f"{r['size']:7d}  {r['kind']:6s} {r['section'] or '?':8s} {r['name']}  [{r['file'] or '?'}{':' + str(r['line']) if r['line'] else ''}]")
+    emit(args, rows, lambda r: f"{r['size']:7d}  {r['kind']:6s} {r['section'] or '?':8s} {r['name']}  [{r['file'] or '?'}{':' + str(r['line']) if r['line'] else ''}]", total)
 
 
 def card(args):
@@ -1870,6 +1895,8 @@ def card(args):
     rows = db.execute("SELECT * FROM symbols WHERE name = ? OR norm = ? ORDER BY size DESC", (args.name, norm(args.name))).fetchall()
     if not rows:
         rows = db.execute("SELECT * FROM symbols WHERE name LIKE ? ORDER BY size DESC LIMIT 10", (f"%{args.name}%",)).fetchall()
+    if not rows:
+        find(db, args.name)  # exits, naming close symbols
     out = []
     for r in rows:
         d = dict(r)
@@ -2606,6 +2633,12 @@ def main(argv=None):
     p.set_defaults(fn=insights)
     p = sub.add_parser("guide", help="which command answers which question")
     p.set_defaults(fn=guide)
+    try:
+        from circsnug import behave
+    except ImportError:  # run as a script by build.sh
+        import behave
+
+    behave.add_parsers(sub)
     args = ap.parse_args(argv)
     return args.fn(args) or 0
 
@@ -2633,6 +2666,12 @@ Why is something in the firmware?
 What is slow or risky?
   smells DB                      library arithmetic in loops, branchy code, big
                                  stack frames, code-heavy lines, recursion
+What may the code do? (from the call graph; pointer calls count as unknown)
+  raises DB [--file F | --name N] which functions may raise a Python exception, and how
+  context DB                     interrupts, background callbacks, tasks that reach the
+                                 Python heap, an exception or Python code
+  locks DB                       a lock held over a call that may raise, with no cleanup
+  addr DB ADDRESS...             function, line and callers of addresses from a crash
 What did a change do?
   diff OLD NEW [--by file] [--mem ram]
   report OLD NEW                 markdown for a PR comment

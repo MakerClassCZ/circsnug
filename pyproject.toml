@@ -25,4 +25,4 @@ packages = ["circsnug", "circsnug.data"]
 
 [tool.setuptools.package-data]
 "circsnug" = ["build.sh", "printvars.mk", "sets.json"]
-"circsnug.data" = ["*.jsonl"]
+"circsnug.data" = ["*.jsonl", "skill/*.md", "skill/references/*.md"]

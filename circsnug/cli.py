@@ -44,11 +44,15 @@ Commands:
                                   code takes: built-in names and modules,
                                   structure sizes, where .mpy code lives
   csnug test                         regression checks on the fixture ELFs
+  csnug skill install [DIR...]       the skill that teaches an agent to use csnug, into
+                                  ~/.claude/skills and ~/.agents/skills
   csnug QUERY SPEC [args]            any query: top, card, refs, why,
                                   dominated, files, inlines, dupes, refcost,
-                                  ram, iram, strings, smells, insights
+                                  ram, iram, strings, smells, insights,
+                                  raises, context, locks, addr
   csnug diff|report|measure OLD NEW [args]
 """
+import difflib
 import hashlib
 import re
 import json
@@ -88,8 +92,11 @@ def _worktree():
 SKIP_DIRS = {"old-dirty", "legacy", "fixtures"}  # not builds of the cache layout
 CACHE = os.path.expanduser(setting("cache", "~/.cache/circsnug"))
 WORKTREE = _worktree()
-ONE_DB = {"top", "card", "refs", "why", "dominated", "files", "inlines", "dupes", "refcost", "ram", "iram", "strings", "smells", "insights"}
+ONE_DB = {"top", "card", "refs", "why", "dominated", "files", "inlines", "dupes", "refcost", "ram", "iram", "strings", "smells", "insights",
+          "raises", "context", "locks", "addr"}
 TWO_DB = {"diff", "report", "measure"}
+OTHER = {"mark", "ledger", "log", "build", "qstrdump"}  # passed to graph.py as they are
+COMMANDS = ONE_DB | TWO_DB | OTHER | {"db", "ls", "pr", "lead", "matrix", "common", "try", "flags", "guide", "test", "profile", "viz", "skill"}
 
 
 def git(*args, check=True):
@@ -106,7 +113,13 @@ def find_port(board):
     for port in sorted(os.listdir(os.path.join(WORKTREE, "ports"))):
         if os.path.isdir(os.path.join(WORKTREE, "ports", port, "boards", board)):
             return port
-    sys.exit(f"no board {board!r} in {WORKTREE}/ports/*/boards")
+    boards = [b for p in os.listdir(os.path.join(WORKTREE, "ports"))
+              if os.path.isdir(os.path.join(WORKTREE, "ports", p, "boards"))
+              for b in os.listdir(os.path.join(WORKTREE, "ports", p, "boards"))]
+    close = difflib.get_close_matches(board, boards, n=3)
+    sys.exit(f"csnug: no board {board!r} in {WORKTREE}/ports/*/boards"
+             + (f"; close: {', '.join(close)}" if close else "")
+             + ".\n    A build is BOARD[:LANG][@REF] or a .db file, and it comes first: csnug why feather_m0_express:pt_BR NAME")
 
 
 def parse_spec(spec):
@@ -505,6 +518,25 @@ def common(argv):
         print(f"  {e['id']}  in {len(e['builds'])}  {e['expected']:6d} exp total  {e['method']:7s} {e['what'][:90]}")
 
 
+def install_skill(rest):
+    """Copies the agent skill (circsnug/data/skill) where Claude Code and Codex look for skills."""
+    import shutil
+
+    src = os.path.join(HERE, "data", "skill")
+    if rest[:1] == ["path"]:
+        print(src)
+        return
+    if rest[:1] != ["install"]:
+        sys.exit("usage: csnug skill install [DIR...]   (default ~/.claude/skills and ~/.agents/skills)\n"
+                 "       csnug skill path              where the skill is in this installation")
+    dirs = rest[1:] or ["~/.claude/skills", "~/.agents/skills"]
+    for d in dirs:
+        dst = os.path.join(os.path.expanduser(d), "circsnug")
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(src, dst)
+        print(f"installed {dst}")
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
@@ -541,16 +573,24 @@ def main(argv):
     elif cmd == "viz":
         from circsnug import viz as sg_viz
         sg_viz.main(rest, ensure_db)
+    elif cmd == "skill":
+        install_skill(rest)
+    elif cmd in ONE_DB | TWO_DB and rest[:1] in (["-h"], ["--help"]):
+        sys.exit(sizegraph.main([cmd, "--help"]))
     elif cmd in ONE_DB:
-        if not rest:
-            sys.exit(f"usage: csnug {cmd} SPEC [args]")
-        sizegraph.main([cmd, ensure_db(rest[0])] + rest[1:])
+        if not rest or rest[0].startswith("-"):
+            sys.exit(f"usage: csnug {cmd} SPEC [args]   (SPEC: BOARD[:LANG][@REF] or a .db file; csnug ls lists cached builds)")
+        sys.exit(sizegraph.main([cmd, ensure_db(rest[0])] + rest[1:]))
     elif cmd in TWO_DB:
         if len(rest) < 2:
             sys.exit(f"usage: csnug {cmd} OLD NEW [args]")
-        sizegraph.main([cmd, ensure_db(rest[0]), ensure_db(rest[1])] + rest[2:])
+        sys.exit(sizegraph.main([cmd, ensure_db(rest[0]), ensure_db(rest[1])] + rest[2:]))
+    elif cmd in OTHER:
+        sys.exit(sizegraph.main(argv))
     else:
-        sizegraph.main(argv)
+        close = difflib.get_close_matches(cmd, sorted(COMMANDS), n=3)
+        sys.exit(f"csnug: no command {cmd!r}" + (f"; did you mean {' or '.join(close)}?" if close else ".")
+                 + " csnug --help lists them; csnug guide says which one answers which question.")
 
 
 def entry():

@@ -19,7 +19,8 @@ if [ -n "${CSNUG_ARM_TOOLCHAIN:-}" ]; then export PATH=$CSNUG_ARM_TOOLCHAIN/bin:
 if [ "$PORT" = espressif ] && [ -z "${IDF_PATH:-}" ]; then
   set +u; . "$W/ports/espressif/esp-idf/export.sh" > /dev/null 2>&1 || { echo "ESP-IDF export failed"; exit 1; }; set -u
 fi
-BD=build-sg-$BOARD-$LANG_-$$
+# A short name: the link command names every object file, and ESP32-P4 has thousands.
+BD=build-sg-$$
 LOG=/tmp/sg-build-$$.log
 # Remove the build directories however the script ends; the log is kept on failure.
 trap 'rm -rf "$W/ports/$PORT/$BD" ${PD:+"$W/ports/$PORT/$PD"}' EXIT

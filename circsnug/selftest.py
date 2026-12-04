@@ -31,6 +31,11 @@ def measure(elf):
     funcs = {r[0] for r in db.execute("SELECT addr FROM symbols WHERE kind = 'func'")}
     calls = [t for _, t, k, _ in relocs if k == "call"]
     on_start = sum(1 for t in calls if t in funcs) / max(1, len(calls))
+    from circsnug import behave
+
+    g = behave.Graph(sizegraph.open_db(db_path))
+    status, _ = g.classify(g.ids(behave.RAISE))
+    raising = sum(1 for i in g.funcs() if status(i) == "yes")
     with_file = one("SELECT COALESCE(SUM(excl), 0) FROM symbols WHERE file IS NOT NULL AND section IN (SELECT name FROM sections WHERE flash = 1)")
     return {
         "conserved": rc == 0,
@@ -44,11 +49,12 @@ def measure(elf):
         "sites": one("SELECT COUNT(*) FROM sites"),
         "jump_tables": one("SELECT COUNT(*) FROM symbols WHERE norm LIKE '[jump table in %'"),
         "abs_nodes": one("SELECT COUNT(*) FROM symbols WHERE kind = 'abs'"),
+        "may_raise": raising,
     }
 
 
 # How far a value may move before it counts as a regression (relative).
-TOLERANCE = {"edges": 0.02, "roots_in_flash": 0.10, "loops": 0.05, "sites": 0.02, "symbols": 0.02, "jump_tables": 0.10, "abs_nodes": 0.10}
+TOLERANCE = {"edges": 0.02, "roots_in_flash": 0.10, "loops": 0.05, "sites": 0.02, "symbols": 0.02, "jump_tables": 0.10, "abs_nodes": 0.10, "may_raise": 0.05}
 FLOOR = {"calls_on_function_start": 0.01, "attributed": 0.01}  # may not drop by more than this
 
 

@@ -157,3 +157,23 @@ lists every region. IRAM code is in flash too (loaded at boot). Tightest in CI
 2026-12-02: TileGrid.c:804-818 divides per pixel on displays with depth < 8
 (SSD1306 on SAMD21); synthio divisions are per voice per buffer, not per
 sample; ESP32-S3 float division is a library call (`__divsf3`).
+
+## What the code may do: `raises`, `context`, `locks`, `addr`
+
+These read the direct calls in the build. A call through a pointer (a type slot, a
+callback) cannot be followed, so such a function is "unknown", never "never".
+`circsnug/data/skill/references/behaviour.md` explains each answer.
+
+- `raises SPEC --file DIR` or `--name F`: may it raise a Python exception, and the
+  chain of calls to `nlr_jump`. Paths stop at functions that reset the board.
+- `context SPEC`: interrupt handlers, background callbacks and tasks that reach the
+  Python heap, an exception or Python code. Checked 2026-12-04 on feather_m0_express:
+  `dma_callback_fun` (a background callback) can raise "Internal audio buffer too small".
+- `locks SPEC`: a lock, then a call that may raise, with no cleanup. A list to read:
+  a try-lock whose failure branch raises, or a lock a file holds until it is closed,
+  shows up too.
+- `addr SPEC 0x...`: function, line and callers of a crash address; ESP backtrace
+  pairs `0xPC:0xSP` work as they are.
+
+Checked 2026-12-04 on adafruit_metro_esp32p4: no function of the LVGL library reaches
+`nlr_jump` by direct calls (531 never, 320 only through pointer calls).

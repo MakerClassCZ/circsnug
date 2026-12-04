@@ -4,10 +4,11 @@
   "attributed": 1.0,
   "calls_on_function_start": 0.993,
   "conserved": true,
-  "edges": 10671,
+  "edges": 10669,
   "flash": 250788,
   "jump_tables": 0,
   "loops": 862,
+  "may_raise": 1080,
   "roots_in_flash": 15,
   "sites": 7480,
   "symbols": 3536
@@ -21,6 +22,7 @@
   "flash": 492284,
   "jump_tables": 0,
   "loops": 2655,
+  "may_raise": 1784,
   "roots_in_flash": 14,
   "sites": 11369,
   "symbols": 5938
@@ -34,6 +36,7 @@
   "flash": 1810720,
   "jump_tables": 87,
   "loops": 4977,
+  "may_raise": 2814,
   "roots_in_flash": 185,
   "sites": 48685,
   "symbols": 21105
@@ -47,6 +50,7 @@
   "flash": 1944595,
   "jump_tables": 168,
   "loops": 4590,
+  "may_raise": 3596,
   "roots_in_flash": 161,
   "sites": 47051,
   "symbols": 34646

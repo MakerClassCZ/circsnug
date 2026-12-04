@@ -91,6 +91,8 @@ csnug guide                                  # which command answers which quest
 | What did a change or PR do, on which boards? | `diff`, `report`, `pr`, `matrix SET OLD NEW` |
 | Does a lead really save bytes? | `lead SPEC ID` to judge it, `try BOARD ID` to build and measure it |
 | Where could it be slow? | `smells`: soft float, 64-bit and division in loops, big stack frames, branchy functions |
+| What may the code do? | `raises`, `context`, `locks`: exceptions, code outside the VM, locks held over raising calls |
+| Where did it crash? | `addr SPEC 0x…`: function, source line and callers of a crash address |
 
 `csnug matrix samd21` measures one change on a set of boards and languages
 (sets live in `circsnug/sets.json`). `csnug ledger` lists leads that were
@@ -168,11 +170,25 @@ terminal: it is the place to start when you are not sure which one to use.
 |---|---|
 | `csnug smells SPEC [--only slow,complex,frames,lines,recursion]` | Library arithmetic (soft float, division, 64-bit) in loops or in functions called from a loop, branchy functions, large stack frames, code-heavy source lines, recursion. |
 
+**What the code may do**
+
+These read the direct calls between functions. A call through a pointer (a type slot, a
+callback) cannot be followed in machine code, so a function that makes one is "unknown",
+never "never". Results hold for that board, because each board inlines differently.
+
+| Command | What it does |
+|---|---|
+| `csnug raises SPEC [--file F \| --name N]` | Whether each function may raise a Python exception, and the chain of calls to `nlr_jump`. |
+| `csnug context SPEC [--entry N…]` | Interrupt handlers, background callbacks and tasks that reach the Python heap, an exception or Python code. |
+| `csnug locks SPEC` | Places where a lock is taken and then a call may raise with no cleanup registered: a list to read, not findings. |
+| `csnug addr SPEC ADDRESS…` | Function, source line and callers of addresses from a hard fault or an ESP backtrace. |
+
 **The tool itself**
 
 | Command | What it does |
 |---|---|
 | `csnug guide` | Which command answers which question. |
+| `csnug skill install [DIR…]` | Installs the skill that teaches an AI agent to use csnug into `~/.claude/skills` and `~/.agents/skills`. |
 | `csnug test [--quick\|--update]` | Regression checks on the fixture ELFs. |
 
 ## How far to trust the numbers
@@ -190,7 +206,11 @@ terminal: it is the place to start when you are not sure which one to use.
   and calls through function pointers are not seen.
 
 [docs/agent.md](docs/agent.md) is the full workflow for hunting savings,
-written so an AI agent can follow it too.
+written so an AI agent can follow it too. `csnug skill install` gives Claude Code
+and Codex a short version that loads when a task needs it.
+
+Errors say what to do next: a name that matches no symbol exits with status 1
+and lists close names, and a listing that was cut says how many rows it left out.
 
 ## How it works
 
