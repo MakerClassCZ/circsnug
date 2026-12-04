@@ -174,6 +174,11 @@ callback) cannot be followed, so such a function is "unknown", never "never".
   shows up too.
 - `addr SPEC 0x...`: function, line and callers of a crash address; ESP backtrace
   pairs `0xPC:0xSP` work as they are.
+- `noraise SPEC [--field TYPE.FIELD]`: checks the notes in `.circuitpy.analysis`
+  (`noraise FUNC`, `noraise TYPE.FIELD`, `assume-noraise FUNC`; README shows the macros).
+  `protos SPEC --type T` lists the protocol tables behind a field. Checked 2026-12-04 on
+  ESP32-P4: `lvgl_protocol_t.root_obj` and `.set_in_group` pass, `.detach` is unknown in three
+  tables and a false "may raise" in VideoBuffer (the raising branch needs the video shown).
 
 Checked 2026-12-04 on adafruit_metro_esp32p4: no function of the LVGL library reaches
 `nlr_jump` by direct calls (531 never, 320 only through pointer calls).

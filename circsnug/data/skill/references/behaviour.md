@@ -19,6 +19,23 @@ Paths stop at functions that reset the board (`reset_into_safe_mode`, `reset_cpu
 restarts, so nothing raises. The collector runs C finalisers, so `gc_collect` does not count
 as calling Python.
 
+## noraise and protos
+
+`protos` finds tables of function pointers through the debug info (`-g`): every variable whose
+type is a struct with function pointer fields, static ones too, and the function in each
+field. A NULL field is "not implemented". The first run on a database reads the ELF (about
+90 s on ESP32-P4) and keeps the result in the `proto_slots` table.
+
+`noraise` checks the notes in the `.circuitpy.analysis` section: `noraise FUNC`,
+`noraise TYPE.FIELD` (every function any table puts in that field) and `assume-noraise FUNC`
+(taken as never raising and not checked, for code the tool cannot see through, such as a
+library that frees memory through a pointer). `--field TYPE.FIELD` checks one field without a
+note. "unknown" is not a pass: the function reaches a pointer call. A function that is inlined
+everywhere is "not in this build", which is not a pass either. Exceptions caught by an
+`nlr_push` in the same function, and chains whose conditions can't happen together, still
+show as "may raise": read the chain, then fix the code or add an `assume-noraise` with a
+comment that says why.
+
 ## context
 
 Entry points: interrupt handlers by name (`*_Handler`, `*_IRQHandler`, `*_isr`), and functions

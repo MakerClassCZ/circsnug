@@ -48,6 +48,9 @@ followed in machine code: such functions are "unknown", never "never".
   places to read, not findings: the call may be on the path where taking the lock failed.
 - `csnug addr SPEC 0x4200abcd ...`: function, source line and callers of addresses from a
   hard fault or an ESP backtrace. Use the build the board runs.
+- `csnug noraise SPEC`: checks the `CIRCUITPY_NORAISE` notes in the source (a function, or
+  `TYPE.FIELD` for every function a protocol table puts there); `--field TYPE.FIELD` checks one
+  field without a note. `csnug protos SPEC --type lvgl_protocol_t` lists the tables.
 
 Results hold for that board: the compiler inlines differently on each. Read the source
 before changing code because of them. More in [references/behaviour.md](references/behaviour.md).

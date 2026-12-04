@@ -208,11 +208,45 @@ def slots(db):
                       "ORDER BY type, tbl, rowid").fetchall()
 
 
-def check(db, spec):
-    """Whether each function put in field TYPE.FIELD may raise: one row per table, with
-    status 'may raise', 'unknown', 'never' or 'not implemented' (NULL field), and the chain."""
-    from circsnug import behave
+NOTES_SECTION = ".circuitpy.analysis"
 
+
+def notes(elf_path):
+    """(kind, what) of each note the source put in NOTES_SECTION, in link order. The section is
+    not loaded, so notes cost no flash; kinds are 'noraise' (a function, or TYPE.FIELD for every
+    function put in that field) and 'assume-noraise' (taken as never raising, not checked)."""
+    with open(elf_path, "rb") as fh:
+        sec = ELFFile(fh).get_section_by_name(NOTES_SECTION)
+        data = sec.data() if sec is not None else b""
+    out = []
+    for text in data.split(b"\0"):
+        kind, _, what = text.decode(errors="replace").strip().partition(" ")
+        if what:
+            out.append((kind, what.strip()))
+    return out
+
+
+class _Classifier:
+    """The call graph of db, loaded once, with assumed functions taken as never raising."""
+
+    def __init__(self, db, assume=()):
+        from circsnug import behave
+
+        self.behave = behave
+        self.g = g = behave.Graph(db)
+        self.assume = list(assume)
+        self.status, self.path = g.classify(g.ids(behave.RAISE), stop=self.assume)
+        self.by_addr = {}
+        for i, r in g.sym.items():
+            if r["kind"] == "func":
+                self.by_addr.setdefault(r["addr"], i)
+
+    def row(self, i, **row):
+        row.update(status=self.behave.WORD[self.status(i)], where=self.g.where(i), via=self.path(i)[1:])
+        return row
+
+
+def _field_rows(db, spec, c):
     type_name, _, field = spec.rpartition(".")
     if not type_name:
         raise ValueError("give the field as TYPE.FIELD, for example lvgl_protocol_t.detach")
@@ -222,22 +256,53 @@ def check(db, spec):
     fields = list(dict.fromkeys(r[4] for r in mine))
     if field not in fields:
         raise ValueError(f"{type_name} has no function pointer field {field!r}; fields: {', '.join(fields)}")
-    g = behave.Graph(db)
-    status, path = g.classify(g.ids(behave.RAISE))
-    by_addr = {}
-    for i, r in g.sym.items():
-        if r["kind"] == "func":
-            by_addr.setdefault(r["addr"], i)
     out = []
     for _, _, tbl, _, f, impl, impl_addr in mine:
         if f != field:
             continue
         row = {"table": tbl, "impl": impl, "status": "not implemented", "where": None, "via": []}
         if impl_addr is not None:
-            i = by_addr.get(impl_addr) or next(iter(g.ids([impl])), None)
+            i = c.by_addr.get(impl_addr) or next(iter(c.g.ids([impl])), None)
             if i is None:
                 row["status"] = "not in the graph"
             else:
-                row.update(status=behave.WORD[status(i)], where=g.where(i), via=path(i)[1:])
+                row = c.row(i, **row)
         out.append(row)
+    return out
+
+
+def check(db, spec, assume=()):
+    """Whether each function put in field TYPE.FIELD may raise: one row per table, with
+    status 'may raise', 'unknown', 'never' or 'not implemented' (NULL field), and the chain."""
+    return _field_rows(db, spec, _Classifier(db, assume))
+
+
+def check_notes(db, extra_assume=()):
+    """Check every noraise note of the build: one row per function checked, with the note it
+    comes from. A function note whose function is not in the build (inlined everywhere, or not
+    compiled), or a field note whose type has no table, is 'not in this build'. A note that a
+    header repeats in every file that includes it is checked once."""
+    row = db.execute("SELECT value FROM meta WHERE key = 'elf'").fetchone()
+    if not row:
+        raise ValueError("this database does not say which ELF it was built from")
+    found = list(dict.fromkeys(notes(row[0])))
+    assume = [w for k, w in found if k == "assume-noraise"] + list(extra_assume)
+    c = _Classifier(db, assume)
+    out = []
+    for kind, what in found:
+        if kind != "noraise":
+            continue
+        if "." in what:
+            try:
+                out += [dict(r, note=what) for r in _field_rows(db, what, c)]
+            except ValueError:
+                out.append({"note": what, "table": None, "impl": None, "status": "not in this build",
+                            "where": None, "via": []})
+            continue
+        ids = sorted(c.g.ids([what]))
+        if not ids:
+            out.append({"note": what, "table": None, "impl": what, "status": "not in this build",
+                        "where": None, "via": []})
+        for i in ids:
+            out.append(c.row(i, note=what, table=None, impl=what))
     return out

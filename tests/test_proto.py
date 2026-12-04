@@ -31,7 +31,14 @@ const proto_t a_proto = {.name = 1, .self = a_self, .attach = a_attach, .detach 
 __attribute__((used)) static const proto_t b_proto = {.name = 2, .detach = b_detach};
 __attribute__((used)) static const other_t other = {o_cb};
 
-int main(void) { return a_proto.count; }
+// Frees through a pointer, as LVGL does: the tool can't follow the call.
+void (*volatile hook)(void);
+__attribute__((noinline)) static void free_it(void) { hook(); }
+__attribute__((noinline)) void c_detach(int x) { (void)x; free_it(); }
+
+// Reached from _start, as a firmware reaches its tables, so --gc-sections keeps them.
+const void *volatile keep[] = {&a_proto, &b_proto, &other, c_detach};
+int main(void) { return a_proto.count + (keep[0] != 0); }
 void _start(void) { main(); }
 """
 
@@ -97,6 +104,68 @@ def db(request, elf, tmp_path):
     path = str(tmp_path / "p.db")
     graph.main(["build", elf, "--db", path])
     return graph.open_db(path)
+
+
+# What CircuitPython would put in a header: a note in a section that is not loaded.
+NOTES = r"""
+#define CIRCUITPY_ANALYSIS_NOTE(text) \
+    __asm__ (".pushsection .circuitpy.analysis,\"\"\n.asciz \"" text "\"\n.popsection")
+#define CIRCUITPY_NORAISE(what) CIRCUITPY_ANALYSIS_NOTE("noraise " #what)
+#define CIRCUITPY_ASSUME_NORAISE(fn) CIRCUITPY_ANALYSIS_NOTE("assume-noraise " #fn)
+CIRCUITPY_NORAISE(proto_t.detach);
+CIRCUITPY_NORAISE(proto_t.attach);
+CIRCUITPY_NORAISE(a_detach);
+CIRCUITPY_NORAISE(c_detach);
+#ifdef ASSUME
+CIRCUITPY_ASSUME_NORAISE(may_fail);
+CIRCUITPY_ASSUME_NORAISE(free_it);
+#endif
+"""
+
+
+@pytest.fixture(params=["plain", "assume"])
+def noted(request, tmp_path):
+    cmd = COMPILERS["thumb"] + ["-Wl,--gc-sections"]
+    if not shutil.which(cmd[0]):
+        pytest.skip(cmd[0] + " not installed")
+    src = tmp_path / "n.c"
+    src.write_text(FIXTURE + NOTES)
+    out = tmp_path / "n.elf"
+    extra = ["-DASSUME"] if request.param == "assume" else []
+    subprocess.run(cmd + extra + [str(src), "-o", str(out)], check=True)
+    from circsnug import graph
+    path = str(tmp_path / "n.db")
+    graph.main(["build", str(out), "--db", path])
+    return request.param, str(out), graph.open_db(path)
+
+
+def test_notes_are_read_from_the_elf(noted):
+    variant, elf, _ = noted
+    want = [("noraise", "proto_t.detach"), ("noraise", "proto_t.attach"), ("noraise", "a_detach"),
+            ("noraise", "c_detach")]
+    if variant == "assume":
+        want += [("assume-noraise", "may_fail"), ("assume-noraise", "free_it")]
+    assert proto.notes(elf) == want
+
+
+def test_notes_are_not_loaded(noted):
+    from elftools.elf.elffile import ELFFile
+    _, elf, _ = noted
+    with open(elf, "rb") as fh:
+        sec = ELFFile(fh).get_section_by_name(".circuitpy.analysis")
+        assert sec is not None and not sec["sh_flags"] & 2  # SHF_ALLOC
+
+
+def test_check_notes(noted):
+    variant, _, db = noted
+    rows = {(r["note"], r["impl"]): r["status"] for r in proto.check_notes(db)}
+    attach = "never" if variant == "assume" else "may raise"
+    assert rows[("proto_t.attach", "a_attach")] == attach
+    assert rows[("proto_t.attach", None)] == "not implemented"
+    assert rows[("proto_t.detach", "a_detach")] == "never"
+    assert rows[("a_detach", "a_detach")] == "never"
+    # An assumed function that calls through a pointer no longer makes its callers unknown.
+    assert rows[("c_detach", "c_detach")] == ("never" if variant == "assume" else "unknown")
 
 
 def by_impl(rows):

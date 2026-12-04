@@ -92,6 +92,7 @@ csnug guide                                  # which command answers which quest
 | Does a lead really save bytes? | `lead SPEC ID` to judge it, `try BOARD ID` to build and measure it |
 | Where could it be slow? | `smells`: soft float, 64-bit and division in loops, big stack frames, branchy functions |
 | What may the code do? | `raises`, `context`, `locks`: exceptions, code outside the VM, locks held over raising calls |
+| Does a function or protocol field keep its promise not to raise? | `noraise` checks the notes in the source; `protos` lists the protocol tables |
 | Where did it crash? | `addr SPEC 0x…`: function, source line and callers of a crash address |
 
 `csnug matrix samd21` measures one change on a set of boards and languages
@@ -182,6 +183,22 @@ never "never". Results hold for that board, because each board inlines different
 | `csnug context SPEC [--entry N…]` | Interrupt handlers, background callbacks and tasks that reach the Python heap, an exception or Python code. |
 | `csnug locks SPEC` | Places where a lock is taken and then a call may raise with no cleanup registered: a list to read, not findings. |
 | `csnug addr SPEC ADDRESS…` | Function, source line and callers of addresses from a hard fault or an ESP backtrace. |
+| `csnug protos SPEC [--type T]` | Tables of function pointers (protocols such as `lvgl_protocol_t`) and the function in each field, found through debug info. |
+| `csnug noraise SPEC [--field T.F] [--assume F…]` | Checks the `noraise` notes in the source: none of the functions they name, or put in the field they name, may raise. Exit status 1 if one may. `--assume` takes a function as never raising, like an `assume-noraise` note. |
+
+A note is a string in a section the board never loads: builds with and without notes were
+byte for byte the same on feather_m0_express (LTO) and adafruit_metro_esp32p4.
+
+```c
+#define CIRCUITPY_ANALYSIS_NOTE(text) \
+    __asm__ (".pushsection .circuitpy.analysis,\"\"\n.asciz \"" text "\"\n.popsection")
+#define CIRCUITPY_NORAISE(what) CIRCUITPY_ANALYSIS_NOTE("noraise " #what)
+#define CIRCUITPY_ASSUME_NORAISE(fn) CIRCUITPY_ANALYSIS_NOTE("assume-noraise " #fn)
+
+CIRCUITPY_NORAISE(lvgl_protocol_t.detach);     // every function put in this field
+CIRCUITPY_NORAISE(displayio_lvgl_group_detach);  // this function
+CIRCUITPY_ASSUME_NORAISE(lv_draw_buf_destroy);   // taken as never raising, not checked
+```
 
 **The tool itself**
 

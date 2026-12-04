@@ -93,7 +93,9 @@ class Graph:
     def classify(self, sinks, stop=()):
         """(status function, path function) for reaching sinks: 'yes', 'unknown' or 'no'."""
         yes = self.reach(sinks, stop)
-        unk = self.reach({i for i in self.icalls if i not in yes}, stop)
+        # A function in stop ends a path, its own pointer calls included.
+        stopped = self.ids(STOP + tuple(stop))
+        unk = self.reach({i for i in self.icalls if i not in yes and i not in stopped}, stop)
 
         def status(i):
             return "yes" if i in yes else "unknown" if i in unk else "no"
@@ -298,24 +300,40 @@ def protos(args):
 
 
 def noraise(args):
-    """Check that no function put in a protocol field may raise. Exit status 1 if one may."""
+    """Check the noraise notes in the source (or one protocol field): no function they name
+    may raise. Exit status 1 if one may."""
     try:
         from circsnug import proto
     except ImportError:
         import proto
+    db = graph.open_db(args.db)
     try:
-        rows = proto.check(graph.open_db(args.db), args.field)
+        elf = db.execute("SELECT value FROM meta WHERE key = 'elf'").fetchone()
+        assume = [w for k, w in proto.notes(elf[0]) if k == "assume-noraise"] if elf else []
+        assume += args.assume or []
+        if args.field:
+            rows = [dict(r, note=args.field) for r in proto.check(db, args.field, assume)]
+        else:
+            rows = proto.check_notes(db, extra_assume=args.assume or [])
     except ValueError as e:
         sys.exit(f"csnug noraise: {e}")
     if args.json:
-        print(json.dumps(rows, separators=(",", ":")))
+        print(json.dumps({"assumed": assume, "checked": rows}, separators=(",", ":")))
+    elif not rows:
+        print(f"no noraise notes in this build (section {proto.NOTES_SECTION}); "
+              "check one field with --field TYPE.FIELD")
     else:
         counts = collections.Counter(r["status"] for r in rows)
-        print(f"{args.field}: {len(rows)} tables: " + ", ".join(f"{k} {v}" for k, v in counts.most_common()))
-        order = {"may raise": 0, "unknown": 1, "not in the graph": 2, "never": 3, "not implemented": 4}
-        for r in sorted(rows, key=lambda r: (order.get(r["status"], 9), r["table"])):
-            what = f"{r['impl']}  in {r['table']}" if r["impl"] else r["table"]
-            print(f"  {r['status']:15s} {what}" + (f"  [{r['where']}]" if r["where"] else ""))
+        print(f"{len(rows)} checked: " + ", ".join(f"{k} {v}" for k, v in counts.most_common()))
+        if assume:
+            print("assumed never to raise (not checked): " + ", ".join(assume))
+        order = {"may raise": 0, "unknown": 1, "not in the graph": 2, "not in this build": 3,
+                 "never": 4, "not implemented": 5}
+        for r in sorted(rows, key=lambda r: (order.get(r["status"], 9), r["note"], r["table"] or "")):
+            what = r["impl"] or r["table"]
+            if r["table"] and r["impl"]:
+                what += f"  in {r['table']}"
+            print(f"  {r['status']:17s} {r['note']}: {what}" + (f"  [{r['where']}]" if r["where"] else ""))
             if r["via"]:
                 print("      via " + " > ".join(r["via"][:6]) + (" ..." if len(r["via"]) > 6 else ""))
         if counts["unknown"]:
@@ -331,9 +349,11 @@ def add_parsers(sub):
     p.add_argument("-n", type=int, default=40)
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=protos)
-    p = sub.add_parser("noraise", help="check that no function in a protocol field may raise (exit 1 if one may)")
+    p = sub.add_parser("noraise", help="check the noraise notes in the source, or one protocol field (exit 1 if one may raise)")
     p.add_argument("db")
-    p.add_argument("--field", required=True, help="TYPE.FIELD, e.g. lvgl_protocol_t.detach")
+    p.add_argument("--field", help="only this TYPE.FIELD, e.g. lvgl_protocol_t.detach, noted or not")
+    p.add_argument("--assume", action="append", metavar="FUNC",
+                   help="take FUNC as never raising, like an assume-noraise note (repeatable)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=noraise)
     p = sub.add_parser("raises", help="which functions may raise a Python exception, and how")
