@@ -153,17 +153,53 @@ def board_submodules(port, board):
     return [s for s in paths if any(s == w or s.startswith(w + "/") for w in wanted)]
 
 
-def sync_submodules(paths):
+# Submodules inside submodules that a build needs, by name as tools/ci_fetch_deps.py
+# inits them (not --recursive, which would fetch much more).
+NESTED = {"lib/mbedtls": ["tf-psa-crypto", "framework"],
+          "ports/espressif/esp-hosted": ["common/protobuf-c"]}
+
+
+def sync_submodules(paths, missing_only=False):
     """Submodules at the commit the worktree records: only the board's (all when
-    paths is None), fetching a missing commit shallowly. Says which have to be
-    cloned first, since a fresh clone (esp-idf) is large."""
+    paths is None), fetching a missing commit shallowly, and the nested ones in
+    NESTED. With missing_only, only those not checked out yet, so a submodule the
+    user moved or changed stays as it is. Says which have to be cloned first,
+    since a fresh clone (esp-idf) is large."""
     if paths is not None and not paths:
         return
     status = git("submodule", "status", *(["--"] + paths if paths else []), check=False).splitlines()
     fresh = [line.split()[1] for line in status if line.startswith("-")]
     if fresh:
         print(f"csnug: fetching submodules not in this worktree yet: {', '.join(fresh)}", file=sys.stderr)
-    git("submodule", "update", "-q", "--init", "--depth", "1", *(["--"] + paths if paths else []))
+    if missing_only:
+        if fresh:
+            git("submodule", "update", "-q", "--init", "--depth", "1", "--", *fresh)
+    else:
+        git("submodule", "update", "-q", "--init", "--depth", "1", *(["--"] + paths if paths else []))
+    for sub, nested in NESTED.items():
+        if paths is not None and sub not in paths:
+            continue
+        top = os.path.join(WORKTREE, sub)
+        if not os.path.exists(os.path.join(top, ".git")):
+            continue
+        r = subprocess.run(["git", "-C", top, "submodule", "status", "--", *nested],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        todo = [line.split()[1] for line in r.stdout.splitlines()
+                if line.split()[1:] and (line.startswith("-") or not missing_only)]
+        if todo:
+            subprocess.run(["git", "-C", top, "submodule", "update", "-q", "--init", "--depth", "1", "--", *todo],
+                           capture_output=True)
+
+
+def ensure_mpy_cross():
+    """Build mpy-cross when the worktree has none: frozen modules need it."""
+    if os.path.exists(os.path.join(WORKTREE, "mpy-cross", "build", "mpy-cross")):
+        return
+    print("csnug: building mpy-cross (this worktree has none) ...", file=sys.stderr)
+    r = subprocess.run(["make", "-C", os.path.join(WORKTREE, "mpy-cross"), "-j8"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if r.returncode:
+        sys.exit(f"csnug: mpy-cross build failed\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
 
 
 def parse_spec(spec):
@@ -237,10 +273,15 @@ def ensure_db(spec, rebuild=False):
         sys.exit(f"csnug: {WORKTREE} has local changes, so {ref} cannot be built now (and is not cached).\n"
                  f"    Build the base before editing (csnug db {board}:{lang}), or stash the changes.")
     moved = ref is not None and sha != start
+    needed = board_submodules(port, board)
     if moved:
         git("checkout", "-q", "--detach", sha)
         needed = board_submodules(port, board)
         sync_submodules(needed)
+    elif needed is not None:
+        # The worktree as it is (or a ref it is already at): fetch only what is missing.
+        sync_submodules(needed, missing_only=True)
+    ensure_mpy_cross()
     try:
         t = time.time()
         print(f"csnug: building {board} {lang} at {key} ({port}) ...", file=sys.stderr)
