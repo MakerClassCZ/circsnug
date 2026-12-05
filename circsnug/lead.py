@@ -21,7 +21,7 @@ SNIPPET = 60
 def git(*args):
     from circsnug import cli as sg
 
-    r = subprocess.run(["git", "-C", sg.WORKTREE, *args], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", sg.WORKTREE, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout if not r.returncode else None
 
 
@@ -44,7 +44,7 @@ def source_file(path, commit):
             tree = (git("ls-tree", commit, sub) or "").split()
             if len(tree) >= 3 and tree[1] == "commit":
                 r = subprocess.run(["git", "-C", os.path.join(sg.WORKTREE, sub), "show", f"{tree[2]}:{'/'.join(parts[k:])}"],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace")
                 if not r.returncode:
                     return r.stdout, "submodule commit"
                 break

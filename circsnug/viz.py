@@ -791,7 +791,7 @@ def sources(commit):
     from circsnug import cli as sg
 
     def git(*args):
-        r = subprocess.run(["git", "-C", sg.WORKTREE, *args], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", sg.WORKTREE, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
         return r.stdout.strip() if not r.returncode else ""
 
     repo = github(git("remote", "get-url", "origin"))

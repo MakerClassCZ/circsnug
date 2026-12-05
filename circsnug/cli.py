@@ -103,10 +103,20 @@ def git(*args, check=True):
     if not WORKTREE:
         sys.exit("csnug: no CircuitPython checkout. Run it inside one, or set CSNUG_WORKTREE\n"
                  "       (or \"worktree\" in ~/.config/circsnug/config.json).")
-    r = subprocess.run(["git", "-C", WORKTREE, *args], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", WORKTREE, *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     if check and r.returncode:
         sys.exit(f"git {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout.strip()
+
+
+def git_hash(h, *args):
+    """Feed git's output to hash h as it comes: a diff may hold binary files
+    and be far larger than memory (submodules replaced by links)."""
+    with subprocess.Popen(["git", "-C", WORKTREE, *args], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as p:
+        for chunk in iter(lambda: p.stdout.read(1 << 16), b""):
+            h.update(chunk)
 
 
 def find_port(board):
@@ -179,9 +189,13 @@ def state_key(ref):
         sha = resolve_ref(ref)
         return sha, sha[:12]
     sha = git("rev-parse", "HEAD")
-    diff = git("diff", "--submodule=diff", "HEAD") + git("submodule", "status", check=False)
     dirty = git("status", "--porcelain", "--untracked-files=no")
-    return sha, sha[:12] + (f"-d{hashlib.sha1(diff.encode()).hexdigest()[:8]}" if dirty else "")
+    if not dirty:
+        return sha, sha[:12]
+    h = hashlib.sha1()
+    git_hash(h, "diff", "--submodule=diff", "HEAD")
+    git_hash(h, "submodule", "status")
+    return sha, sha[:12] + f"-d{h.hexdigest()[:8]}"
 
 
 def build_env():
