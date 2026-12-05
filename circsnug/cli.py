@@ -176,6 +176,13 @@ def sync_submodules(paths, missing_only=False):
             git("submodule", "update", "-q", "--init", "--depth", "1", "--", *fresh)
     else:
         git("submodule", "update", "-q", "--init", "--depth", "1", *(["--"] + paths if paths else []))
+    # Frozen libraries are built with git describe --tags, which a shallow fetch leaves
+    # without tags: fetch them as ci_fetch_deps.py does.
+    for sub in paths or [line.split()[1] for line in status if line.split()[1:]]:
+        if sub.startswith("frozen/") and os.path.exists(os.path.join(WORKTREE, sub, ".git")):
+            top = os.path.join(WORKTREE, sub)
+            if subprocess.run(["git", "-C", top, "describe", "--tags"], capture_output=True).returncode:
+                subprocess.run(["git", "-C", top, "fetch", "-q", "--tags", "--depth", "1"], capture_output=True)
     for sub, nested in NESTED.items():
         if paths is not None and sub not in paths:
             continue
