@@ -98,6 +98,8 @@ CASES = {
     "conditional_literal": ([0xBF08, 0x4B00, 0x4718], 1),
     # it eq; moveq r0, #1; ldr r3, [pc, #0]; bx r3: the IT block has ended
     "after_an_it_block": ([0xBF08, 0x2001, 0x4B00, 0x4718], 0),
+    # cbz r0, L; ldr r3, [pc, #0]; L: bx r3: the path through cbz did not load r3
+    "branch_target": ([0xB100, 0x4B00, 0x4718], 1),
 }
 
 

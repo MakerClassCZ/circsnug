@@ -581,14 +581,14 @@ def _thumb16_writes(h):
     if t <= 7:  # mov, cmp, add, sub with imm8
         return 0 if t == 5 else 1 << (h >> 8 & 7)
     if h >> 10 == 0x10:  # data processing; tst, cmp, cmn write nothing
-        return 0 if h >> 6 & 0xF in (8, 10, 11) else 1 << (h & 7)
+        return 0 if (h >> 6 & 0xF) in (8, 10, 11) else 1 << (h & 7)
     if h >> 10 == 0x11:  # add, cmp, mov with high registers; bx, blx and a write to pc branch
         op, rd = h >> 8 & 3, (h >> 4 & 8) | (h & 7)
         return 0 if op == 1 else _ALL if op == 3 or rd == 15 else 1 << rd
     if t == 9:  # ldr rt, [pc, #imm]
         return 1 << (h >> 8 & 7)
     if h >> 12 == 5:  # load or store with a register offset
-        return 1 << (h & 7) if h >> 9 & 7 >= 3 else 0
+        return 1 << (h & 7) if (h >> 9 & 7) >= 3 else 0
     if h >> 13 == 3 or h >> 12 == 8:  # load or store with an immediate offset
         return 1 << (h & 7) if h >> 11 & 1 else 0
     if h >> 12 == 9:  # load or store relative to sp
@@ -598,7 +598,7 @@ def _thumb16_writes(h):
     if h & 0xFE00 == 0xBC00:  # pop: its list; with pc, a return
         return _ALL if h & 0x100 else h & 0xFF
     if h >> 12 == 0xB:  # sxth, sxtb, uxth, uxtb, rev write rd; cbz, cbnz branch; the rest write none
-        return 1 << (h & 7) if h & 0xFF00 in (0xB200, 0xBA00) else _ALL if h & 0xF500 == 0xB100 else 0
+        return 1 << (h & 7) if (h & 0xFF00) in (0xB200, 0xBA00) else _ALL if h & 0xF500 == 0xB100 else 0
     if h >> 12 == 0xC:  # stm, ldm: the base register, and for ldm the list
         return 1 << (h >> 8 & 7) | (h & 0xFF if h >> 11 & 1 else 0)
     return _ALL  # branches, svc, udf
@@ -611,7 +611,9 @@ def _scan_thumb(d, base, data_ranges):
     end = base + L
     # Registers last set by a pop or a literal load, in straight-line code: bx through one of
     # them returns or jumps to a fixed address; bx through any other is a call through a pointer.
+    # Another path reaches a branch target, so the marks are cleared there.
     fixed = it = 0  # it: instructions left in an IT block
+    targets = set()  # where the branches seen so far land
     while i + 2 <= L:
         j = _skip(i, data_ranges)
         if j != i:
@@ -620,6 +622,8 @@ def _scan_thumb(d, base, data_ranges):
             continue
         h = d[i] | d[i + 1] << 8
         pc = base + i
+        if pc in targets:
+            fixed = 0
         n += 1
         if h >> 11 in (0x1D, 0x1E, 0x1F) and i + 4 <= L:
             h2 = d[i + 2] | d[i + 3] << 8
@@ -627,11 +631,13 @@ def _scan_thumb(d, base, data_ranges):
                 off = ((h >> 10) & 1) << 20 | ((h2 >> 11) & 1) << 19 | ((h2 >> 13) & 1) << 18 | (h & 0x3F) << 12 | (h2 & 0x7FF) << 1
                 br += 1
                 flow.append((pc, 4, "cond", pc + 4 + _sext(off, 21)))
+                targets.add(flow[-1][3])
             elif h & 0xF800 == 0xF000 and h2 & 0xD000 == 0x9000:  # B.W
                 s = (h >> 10) & 1
                 off = (s << 24) | ((1 - (((h2 >> 13) & 1) ^ s)) << 23) | ((1 - (((h2 >> 11) & 1) ^ s)) << 22) | ((h & 0x3FF) << 12) | ((h2 & 0x7FF) << 1)
                 t = pc + 4 + _sext(off, 25)
                 flow.append((pc, 4, "jump" if base <= t < end else "ret", t))
+                targets.add(t)
             elif h == 0xE92D and i < 8:  # push.w
                 frame += 4 * bin(h2 & 0x5FFF).count("1")
             elif h == 0xE8BD and h2 & 0x8000:  # pop.w {..., pc}
@@ -649,12 +655,15 @@ def _scan_thumb(d, base, data_ranges):
         if h & 0xF000 == 0xD000 and (h >> 8) & 0xF < 0xE:  # B<c>
             br += 1
             flow.append((pc, 2, "cond", pc + 4 + (_sext(h & 0xFF, 8) << 1)))
+            targets.add(flow[-1][3])
         elif h & 0xF800 == 0xE000:  # B
             t = pc + 4 + (_sext(h & 0x7FF, 11) << 1)
             flow.append((pc, 2, "jump" if base <= t < end else "ret", t))
+            targets.add(t)
         elif h & 0xF500 == 0xB100:  # CBZ, CBNZ
             br += 1
             flow.append((pc, 2, "cond", pc + 4 + (((h >> 9) & 1) << 6 | ((h >> 3) & 0x1F) << 1)))
+            targets.add(flow[-1][3])
         elif h & 0xFE00 == 0xB400 and i < 8:  # push
             frame += 4 * (bin(h & 0xFF).count("1") + ((h >> 8) & 1))
         elif h & 0xFF00 == 0xBD00:  # pop {..., pc}
