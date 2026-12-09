@@ -570,15 +570,53 @@ def _skip(i, data_ranges):
     return i
 
 
+_ALL = 0xFFFF  # every register
+
+
+def _thumb16_writes(h):
+    """Registers a 16-bit Thumb instruction writes, as a bit mask; all for a branch or a call."""
+    t = h >> 11
+    if t <= 3:  # shift by an immediate; add, sub with a register or imm3
+        return 1 << (h & 7)
+    if t <= 7:  # mov, cmp, add, sub with imm8
+        return 0 if t == 5 else 1 << (h >> 8 & 7)
+    if h >> 10 == 0x10:  # data processing; tst, cmp, cmn write nothing
+        return 0 if h >> 6 & 0xF in (8, 10, 11) else 1 << (h & 7)
+    if h >> 10 == 0x11:  # add, cmp, mov with high registers; bx, blx and a write to pc branch
+        op, rd = h >> 8 & 3, (h >> 4 & 8) | (h & 7)
+        return 0 if op == 1 else _ALL if op == 3 or rd == 15 else 1 << rd
+    if t == 9:  # ldr rt, [pc, #imm]
+        return 1 << (h >> 8 & 7)
+    if h >> 12 == 5:  # load or store with a register offset
+        return 1 << (h & 7) if h >> 9 & 7 >= 3 else 0
+    if h >> 13 == 3 or h >> 12 == 8:  # load or store with an immediate offset
+        return 1 << (h & 7) if h >> 11 & 1 else 0
+    if h >> 12 == 9:  # load or store relative to sp
+        return 1 << (h >> 8 & 7) if h >> 11 & 1 else 0
+    if h >> 12 == 0xA:  # adr, add rd, sp, #imm
+        return 1 << (h >> 8 & 7)
+    if h & 0xFE00 == 0xBC00:  # pop: its list; with pc, a return
+        return _ALL if h & 0x100 else h & 0xFF
+    if h >> 12 == 0xB:  # sxth, sxtb, uxth, uxtb, rev write rd; cbz, cbnz branch; the rest write none
+        return 1 << (h & 7) if h & 0xFF00 in (0xB200, 0xBA00) else _ALL if h & 0xF500 == 0xB100 else 0
+    if h >> 12 == 0xC:  # stm, ldm: the base register, and for ldm the list
+        return 1 << (h >> 8 & 7) | (h & 0xFF if h >> 11 & 1 else 0)
+    return _ALL  # branches, svc, udf
+
+
 def _scan_thumb(d, base, data_ranges):
     n = br = frame = ic = 0
     flow = []
     i, L = 0, len(d)
     end = base + L
+    # Registers last set by a pop or a literal load, in straight-line code: bx through one of
+    # them returns or jumps to a fixed address; bx through any other is a call through a pointer.
+    fixed = it = 0  # it: instructions left in an IT block
     while i + 2 <= L:
         j = _skip(i, data_ranges)
         if j != i:
             i = j
+            fixed = it = 0
             continue
         h = d[i] | d[i + 1] << 8
         pc = base + i
@@ -602,6 +640,10 @@ def _scan_thumb(d, base, data_ranges):
                 flow.append((pc, 4, "ret", None))
             elif h & 0xFBFF == 0xF2AD and (h2 >> 8) & 0xF == 0xD and i < 16:  # subw sp, sp, #imm12
                 frame += ((h >> 10) & 1) << 11 | ((h2 >> 12) & 7) << 8 | (h2 & 0xFF)
+            # ldr.w rt, [pc, #imm] loads a fixed address; take any other as writing every register.
+            literal = h & 0xFF7F == 0xF85F and h2 >> 12 != 15 and not it
+            fixed = fixed | 1 << (h2 >> 12) if literal else 0
+            it = max(it - 1, 0)
             i += 4
             continue
         if h & 0xF000 == 0xD000 and (h >> 8) & 0xF < 0xE:  # B<c>
@@ -622,7 +664,22 @@ def _scan_thumb(d, base, data_ranges):
         elif h & 0xFF87 == 0x4780:  # blx rm
             ic += 1
         elif h & 0xFF87 == 0x4700 or h & 0xFF87 == 0x4687:  # bx rm, mov pc, rm
+            rm = (h >> 3) & 0xF
+            if h & 0xFF87 == 0x4700 and rm != 14 and not fixed >> rm & 1:  # a tail call through a pointer
+                ic += 1
             flow.append((pc, 2, "ret", None))
+        writes = _thumb16_writes(h)
+        if it:  # in an IT block the instruction may not run: what it writes is unknown
+            it -= 1
+            fixed &= ~writes
+        elif h & 0xFF00 == 0xBC00 or h >> 11 == 9:  # pop without pc, ldr rt, [pc, #imm]
+            fixed |= writes
+        elif h & 0xFF00 == 0x4600 and writes != _ALL:  # mov rd, rm: rd holds what rm held
+            fixed = fixed & ~writes | (writes if fixed >> (h >> 3 & 0xF) & 1 else 0)
+        else:
+            fixed &= ~writes
+        if h & 0xFF00 == 0xBF00 and h & 0xF:  # it: one to four conditional instructions follow
+            it = 5 - (h & -h).bit_length()
         i += 2
     return n, br, frame, ic, flow, []
 
